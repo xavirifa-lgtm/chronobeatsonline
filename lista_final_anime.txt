@@ -235,7 +235,6 @@ One Piece|We Are!|1999|https://www.youtube.com/watch?v=HRaoYfB50pg
 Dragon Ball Z|Cha-La Head-Cha-La|1989|https://www.youtube.com/watch?v=qQmTdijhjD4
 Death Note|The World|2006|https://www.youtube.com/watch?v=YeoE4YNIzsg
 My Hero Academia|The Day|2016|https://www.youtube.com/watch?v=-77UEct0cZM
-Steins;Gate|Hacking to the Gate|2011|https://www.youtube.com/watch?v=dy7gr0vaNho
 Sword Art Online|Crossing Field|2012|https://www.youtube.com/watch?v=Y4kfe8R1Iqs
 Code Geass|Colors|2006|https://www.youtube.com/watch?v=FuH67rZf0i0
 Fairy Tail|Snow Fairy|2009|https://www.youtube.com/watch?v=9jvVBVcZ0-Y
