@@ -1604,6 +1604,63 @@
             var el = document.getElementById('rules-overlay');
             el.style.display = (el.style.display === 'none' || el.style.display === '') ? 'flex' : 'none';
         }
+        // ── MANDO: LOBBY (todo lo que hay en la pantalla de la tele antes de empezar) ──
+        var _MODOS_MANDO = [['normal', 'CLÁSICO'], ['light', 'LIGHT'], ['rey', 'REY'], ['supervivencia', 'SUPERVIVENCIA'], ['equipos', 'EQUIPOS']];
+        var _EPOCAS_MANDO = [['all', 'TODAS'], ['pre80s', '<80s'], ['80s', '80s'], ['90s', '90s'], ['2000s', '2000s'], ['2010s', '2010s'], ['2020s', '2020s'], ['80s90s', '80s+90s'], ['90s2000s', '90s+2000s']];
+        function _btnSel(activo, txt, onclick, ancho) {
+            // !important en línea: el tema retro pinta todos los .btn igual y no se veía cuál está elegido
+            return "<button class='btn' style='padding:9px 6px; font-size:0.7em; margin:0; flex:1 1 " + (ancho || '30%') + "; " +
+                (activo ? "background:#00f2ff !important; color:#000 !important; border:2px solid #fff !important; box-shadow:0 0 14px #00f2ff !important;"
+                        : "background:#2a1a5e !important; color:#bbb !important; border:1px solid #555 !important; box-shadow:none !important;") +
+                "' onclick=\"" + onclick + "\">" + (activo ? '✓ ' : '') + txt + "</button>";
+        }
+        function _confirmarDoble(btn, accion) {
+            // segunda pulsación en 3 s = confirmar (para acciones que no se pueden deshacer)
+            if (btn.getAttribute('data-ok') === '1') { accion(); return; }
+            var txt = btn.innerHTML; btn.setAttribute('data-ok', '1'); btn.innerHTML = '¿SEGURO? PULSA OTRA VEZ';
+            setTimeout(function () { btn.setAttribute('data-ok', '0'); btn.innerHTML = txt; }, 3000);
+        }
+        function pintarLobbyMando(data) {
+            var rc = document.getElementById('remote-controls-container'); if (!rc) return;
+            var modo = data.modoLobby || data.gameMode || 'normal';
+            var h = '';
+            if (data.partidaGuardada) {
+                var pg = data.partidaGuardada;
+                h += "<div style='border:2px solid #FFD54A; border-radius:12px; padding:10px; margin-bottom:16px;'>" +
+                    "<div style='font-family:Bungee; color:#FFD54A; font-size:.85em;'>HAY UNA PARTIDA A MEDIAS</div>" +
+                    "<div style='font-size:.75em; color:#ccc; margin:4px 0 8px;'>" + _escHtml(pg.modo) + " · hace " + pg.min + " min<br>" + _escHtml(pg.jugadores) + "</div>" +
+                    "<button class='btn' style='background:linear-gradient(90deg,#ff5fa2,#ff9a3c); color:#fff; padding:12px; margin:0 0 6px;' onclick=\"send('REMOTE_CONTINUE_SAVED'); toggleRemote();\">♻️ CONTINUAR PARTIDA</button>" +
+                    "<button class='btn' style='background:transparent; color:#ccc; border-color:#666; padding:8px; font-size:.7em; margin:0;' onclick=\"_confirmarDoble(this, function(){ send('REMOTE_DISCARD_SAVED'); })\">EMPEZAR UNA NUEVA (descartar)</button></div>";
+            }
+            h += "<h4 style='color:var(--neon); font-family:Bungee; font-size:.9em; margin:0 0 6px;'>MODO:</h4><div style='display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;'>";
+            _MODOS_MANDO.forEach(function (m) { h += _btnSel(modo === m[0], m[1], "send('REMOTE_SET_GAME_MODE', '" + m[0] + "')"); });
+            h += _btnSel(!!data.compLobby, '🏆 COMPETITIVO: ' + (data.compLobby ? 'SÍ' : 'NO'), "send('REMOTE_SET_COMPETITIVE', '" + (data.compLobby ? '0' : '1') + "')", '60%');
+            h += "</div><h4 style='color:var(--gold); font-family:Bungee; font-size:.9em; margin:10px 0 6px;'>ÉPOCAS:</h4><div style='display:flex; gap:5px; flex-wrap:wrap;'>";
+            _EPOCAS_MANDO.forEach(function (e) { h += _btnSel((data.decadeFilter || 'all') === e[0], e[1], "send('REMOTE_SET_DECADE', '" + e[0] + "')", '22%'); });
+            h += "</div>";
+            if (data.contadorCanciones) h += "<div style='font-size:.65em; color:#888; margin:6px 0;'>" + _escHtml(data.contadorCanciones) + "</div>";
+            h += "<button class='btn' style='background:transparent; color:var(--gold); border-color:var(--gold); padding:8px; font-size:.65em; margin:4px 0 18px;' onclick=\"_confirmarDoble(this, function(){ send('REMOTE_RESHUFFLE'); })\">🔄 REBARAJAR MAZO</button>";
+            h += `<button class="btn" style="background:#ff00ff; color:white; border-color:#ff00ff; padding:20px; font-size:1.2em;" onclick="send('REMOTE_START_GAME'); toggleRemote();">▶ INICIAR PARTIDA</button>`;
+            rc.innerHTML = h;
+        }
+        // ── MANDO: FIN DE PARTIDA (revancha, pudiendo cambiar de modo) ──
+        var _revModo = null, _revComp = null;
+        function elegirRevancha(m) { _revModo = m; if (window._ultimoDataMando) pintarRevanchaMando(window._ultimoDataMando); }
+        function cambiarCompRevancha() { _revComp = !_revComp; if (window._ultimoDataMando) pintarRevanchaMando(window._ultimoDataMando); }
+        function pintarRevanchaMando(data) {
+            var rc = document.getElementById('remote-controls-container'); if (!rc) return;
+            var actual = data.modoLight ? 'light' : (data.gameMode || 'normal');
+            if (_revModo === null) _revModo = actual;
+            if (_revComp === null) _revComp = !!data.competitiveMode;
+            var h = "<div style='font-family:Bungee; color:var(--gold); font-size:1.1em; margin-bottom:10px;'>🏆 PARTIDA TERMINADA</div>" +
+                "<h4 style='color:var(--neon); font-family:Bungee; font-size:.85em; margin:0 0 6px;'>MODO DE LA REVANCHA:</h4><div style='display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;'>";
+            _MODOS_MANDO.forEach(function (m) { h += _btnSel(_revModo === m[0], m[1], "elegirRevancha('" + m[0] + "')"); });
+            h += _btnSel(_revComp, '🏆 COMPETITIVO: ' + (_revComp ? 'SÍ' : 'NO'), 'cambiarCompRevancha()', '60%');
+            h += "</div><button class='btn' style='background:linear-gradient(90deg,#ff5fa2,#ff9a3c); color:#fff; border:none; padding:20px; font-size:1.2em; margin-top:10px;' " +
+                "onclick=\"send('REMOTE_REMATCH', '" + _revModo + "|" + (_revComp ? '1' : '0') + "'); _revModo = null; _revComp = null; toggleRemote();\">🔁 REVANCHA</button>";
+            rc.innerHTML = h;
+        }
+
         function toggleRemote() {
             var el = document.getElementById('remote-overlay');
             el.style.display = (el.style.display === 'none' || el.style.display === '') ? 'flex' : 'none';
@@ -3533,24 +3590,18 @@
                     // Antes la condición era (data.judgeId === 'ALL'), que también es cierta
                     // durante DUEL y KING_GUESS_RESULT → el mando mostraba "INICIAR PARTIDA"
                     // en plena partida y tapaba los botones del duelo.
-                    if (!data.gameStarted) {
-                        var mstr = "<h4 style='color:var(--neon); font-family:Bungee; font-size:1em; margin-bottom:5px; margin-top:0'>MODO:</h4>";
-                        mstr += "<div style='display:flex; gap:5px; margin-bottom:20px; flex-wrap:wrap;'>";
-                        var modos = [
-                            ['normal', 'CLÁSICO'],
-                            ['rey', 'MODO REY'],
-                            ['supervivencia', 'SUPERVIVENCIA'],
-                            ['equipos', 'EQUIPOS']
-                        ];
-                        modos.forEach(function (m) {
-                            var activo = (data.gameMode === m[0]);
-                            mstr += "<button class='btn' style='padding:10px; font-size:0.75em; flex:1 1 45%; " +
-                                (activo ? "background:var(--neon);color:#000;" : "background:#222;color:#888") +
-                                "' onclick=\"send('REMOTE_SET_GAME_MODE', '" + m[0] + "')\">" + m[1] + "</button>";
-                        });
-                        mstr += "</div>";
-
-                        rContainer.innerHTML = mstr + `<button class="btn" style="background:#ff00ff; color:white; border-color:#ff00ff; padding:20px; font-size:1.2em;" onclick="send('REMOTE_START_GAME'); toggleRemote();">▶ INICIAR PARTIDA</button>`;
+                    window._ultimoDataMando = data;
+                    if (data.partidaTerminada) {
+                        // ── FIN DE PARTIDA: revancha (también cambiando de modo) sin tocar la tele ──
+                        pintarRevanchaMando(data);
+                        if (!window._revAbierto) {
+                            window._revAbierto = true;
+                            var _ro = document.getElementById('remote-overlay');
+                            if (_ro && _ro.style.display !== 'flex') setTimeout(function () { if (data.partidaTerminada) toggleRemote(); }, 4000);
+                        }
+                    } else if (!data.gameStarted) {
+                        window._revAbierto = false;
+                        pintarLobbyMando(data);
                     } else if (data.turnPhase === 'DUEL' && !data.currentDuel) {
                         rContainer.innerHTML = `<button class="btn" style="background:var(--neon); color:#000; padding:20px; font-size:1.2em;" onclick="send('REMOTE_NEXT_TURN'); toggleRemote();">SIGUIENTE TURNO</button>`;
                     } else if (data.turnPhase === 'DUEL') {
@@ -3572,7 +3623,19 @@
                         // partida) el mando salía VACÍO o con los botones de la fase anterior.
                         if (!data.revealed) {
                             var _soyActivoR = !!(data.activePlayer && data.activePlayer.id === myId);
-                            rContainer.innerHTML = `<button class="btn" style="background:var(--neon); color:#000; padding:20px; font-size:1.2em;" onclick="send('REMOTE_REVEAL'); toggleRemote();">👀 REVELAR CARTA</button>` +
+                            // Botones que antes solo estaban en la tele
+                            var _extra = '';
+                            if (data.isSharedSong && !data.sharedListo && !data.isPlaying && !data.songPlayedThisTurn) {
+                                var _falt = (data.faltanTodos || []).map(_escHtml).join(', ');
+                                _extra += `<button class="btn" style="background:#FFD54A; color:#000; padding:16px; margin-bottom:12px;" onclick="send('REMOTE_SHARED_FORCE'); toggleRemote();">▶ EMPEZAR YA` + (_falt ? ` (sin esperar a ${_falt})` : '') + `</button>`;
+                            }
+                            if (data.gameMode === 'equipos' && data.isPlaying && !data.teamVoteResolved && data.teamVoteCount > 0) {
+                                _extra += `<button class="btn" style="background:#cc0000; color:#fff; padding:16px; margin-bottom:12px;" onclick="send('REMOTE_TEAM_RESOLVE'); toggleRemote();">⚡ RESOLVER VOTACIÓN (${data.teamVoteCount} ${data.teamVoteCount === 1 ? 'voto' : 'votos'})</button>`;
+                            }
+                            if (data.isPlaying && !data.isLightningSong && data.gameMode !== 'equipos') {
+                                _extra += `<button class="btn" style="background:#ffaa00; color:#000; padding:14px; margin-bottom:12px;" onclick="send('REMOTE_TOGGLE_LIGHTNING'); toggleRemote();">⚡ MODO RELÁMPAGO (5 s)</button>`;
+                            }
+                            rContainer.innerHTML = _extra + `<button class="btn" style="background:var(--neon); color:#000; padding:20px; font-size:1.2em;" onclick="send('REMOTE_REVEAL'); toggleRemote();">👀 REVELAR CARTA</button>` +
                             (_soyActivoR ? '' : `<button class="btn" style="background:#555; color:white; border-color:#555; margin-top:20px;" onclick="send('REMOTE_SYSTEM_ERROR'); toggleRemote();">ERROR DE SISTEMA (otra canción)</button>`);
                         } else {
                             // ACERTÓ / FALLÓ y luego la pregunta "¿ACERTÓ LA CANCIÓN?" (SÍ = + ficha).
@@ -3598,6 +3661,10 @@
                             }
                         }
                     }
+                }
+
+                if (data.gameStarted && !data.partidaTerminada && rContainer) {
+                    rContainer.insertAdjacentHTML('beforeend', `<button class="btn" style="background:#222; color:${data.voiceEnabled ? 'var(--neon)' : '#888'}; border-color:#444; margin-top:22px; padding:10px; font-size:.8em;" onclick="send('REMOTE_TOGGLE_VOICE');">🔊 VOZ DE LA TELE: ${data.voiceEnabled ? 'ON' : 'OFF'}</button>`);
                 }
 
                 // En SUPERVIVENCIA las cartas NO deciden (gana el último con vidas), así que
@@ -4393,10 +4460,10 @@
             });
         }
     </script>
-    <script src="cb_iconos.js?v=20261202a"></script>
-    <script src="cb_despierto.js?v=20261202a"></script>
-    <script src="cb_graficos.js?v=20261202a"></script>
-    <link rel="stylesheet" href="cb_tema_retro.css?v=20261202a">
+    <script src="cb_iconos.js?v=20261204a"></script>
+    <script src="cb_despierto.js?v=20261204a"></script>
+    <script src="cb_graficos.js?v=20261204a"></script>
+    <link rel="stylesheet" href="cb_tema_retro.css?v=20261204a">
 </body>
 
 </html>

@@ -70,6 +70,8 @@
         // ---------- LOBBY ----------
         // fuera del modo horizontal los contenedores de columna no existen a efectos de diseño
         '#cb-lobby-izq,#cb-lobby-der{display:contents}',
+        // en el lobby las cronologías (vacías) no pintan nada: antes salían debajo al pulsar LISTO
+        'body.cb-lobby-h #global-timelines,body.cb-lobby-v #global-timelines{display:none !important}',
         'body.cb-lobby-v #lobby{margin:0 auto !important;padding-top:4px !important;padding-bottom:10px}',
         'body.cb-lobby-v #join-code{margin:6px auto 8px !important}',
         'body.cb-lobby-h #lobby{display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);' +

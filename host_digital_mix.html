@@ -1777,6 +1777,9 @@
                             connections[conn.peer] = conn;
                         }
                         updateLobby();
+                        // que el móvil reciba ya el estado del lobby (para su mando: modo, épocas,
+                        // partida a medias...). Antes no lo recibía hasta que alguien pulsaba LISTO.
+                        if (!gameStarted) { try { syncState(); } catch (e) {} }
                     } else if (data.type === 'AVATAR_UPDATE') {
                         var existing = players.find(function (p) { return p.name.toLowerCase() === data.name.toLowerCase(); });
                         if (existing) {
@@ -5474,6 +5477,22 @@
             }
 
             var dynamicBtns = getDynamicHostButtons();
+            // Datos para el mando del móvil: lo que antes solo se podía tocar en la tele
+            var _mandoExtra = { partidaGuardada: null, contador: '', faltanTodos: [], modoLobby: null, compLobby: false };
+            try {
+                var _msel = document.getElementById('game-mode-select'); if (_msel) _mandoExtra.modoLobby = _msel.value;
+                var _mchk = document.getElementById('competitive-mode-check'); if (_mchk) _mandoExtra.compLobby = !!_mchk.checked;
+                if (!gameStarted && typeof leerPartidaGuardada === 'function') {
+                    var _pg = leerPartidaGuardada();
+                    if (_pg) _mandoExtra.partidaGuardada = {
+                        modo: _pg.modoLight ? 'LIGHT' : String(_pg.gameMode || '').toUpperCase(),
+                        min: Math.max(1, Math.round((Date.now() - _pg.t) / 60000)),
+                        jugadores: _pg.players.map(function (x) { return x.name + ' ' + (x.score || 0); }).join(' · ')
+                    };
+                }
+                var _sc = document.getElementById('song-counter'); if (_sc) _mandoExtra.contador = _sc.innerText || '';
+                if (isSharedSong && !sharedForzado) _mandoExtra.faltanTodos = faltanPorAceptar().map(function (x) { return x.name; });
+            } catch (e) {}
 
             for (var id in connections) {
                 var p = players.find(px => px.id.toLowerCase() === id.toLowerCase());
@@ -5548,6 +5567,15 @@
                     canReload: p ? p.canReload : false,
                     activeTimeline: (players[activePlayerIdx] && players[activePlayerIdx].cards) ? players[activePlayerIdx].cards : [],
                     gameMode: gameMode,
+                    partidaTerminada: partidaTerminada,
+                    modoLobby: _mandoExtra.modoLobby,
+                    compLobby: _mandoExtra.compLobby,
+                    decadeFilter: decadeFilter,
+                    partidaGuardada: _mandoExtra.partidaGuardada,
+                    contadorCanciones: _mandoExtra.contador,
+                    faltanTodos: _mandoExtra.faltanTodos,
+                    voiceEnabled: voiceEnabled,
+                    teamVoteResolved: teamVoteResolved,
                     currentBets: currentBets,
                     activeGuess: activeGuess,
                     currentDuel: currentDuel,
@@ -6749,12 +6777,196 @@
         document.getElementById('cb-btn-continuar').onclick = continuarPartida;
         document.getElementById('cb-btn-descartar').onclick = function () { borrarPartidaGuardada(); caja.remove(); };
     });
+
+    // ════════════════════════════════════════════════════════════════════════
+    // MANDO DEL MÓVIL: todo lo que antes SOLO se podía hacer tocando la tele/tablet
+    // (lobby: modo light, competitivo, décadas, rebarajar, partida a medias;
+    //  partida: "empezar ya" de ¡TODOS JUEGAN!, resolver votación de equipos,
+    //  relámpago, voz; final: revancha, también cambiando de modo)
+    // ════════════════════════════════════════════════════════════════════════
+    var EPOCAS_VALIDAS = ['all', 'pre80s', '80s', '90s', '2000s', '2010s', '2020s', '80s90s', '90s2000s'];
+    var MODOS_VALIDOS = ['normal', 'light', 'rey', 'supervivencia', 'equipos'];
+
+    function avisarMovil(peerId, msg) {
+        try { if (connections[peerId]) connections[peerId].send({ type: 'BET_RESULT', msg: msg }); } catch (e) {}
+    }
+    function nombreDe(peerId) { var x = players.find(function (pl) { return pl.id === peerId; }); return x ? x.name : '?'; }
+
+    function ponerVoz(on) {
+        voiceEnabled = !!on;
+        var vb = document.getElementById('voice-btn');
+        if (vb) { vb.style.opacity = voiceEnabled ? '1' : '0.4'; vb.title = voiceEnabled ? 'Voz ON' : 'Voz OFF'; }
+    }
+
+    function revanchaDesdeMovil(value) {
+        var ws = document.getElementById('winner-screen');
+        if (!partidaTerminada || !ws || ws.style.display === 'none' || ws.style.display === '') return false;
+        var partes = String(value || '').split('|');
+        var modo = partes[0];
+        if (MODOS_VALIDOS.indexOf(modo) !== -1) {
+            if (modo === 'equipos' && players.length < 2) modo = 'normal';
+            modoLight = (modo === 'light');
+            gameMode = modoLight ? 'normal' : modo;
+            var sel = document.getElementById('game-mode-select'); if (sel) sel.value = modo;
+        }
+        if (partes.length > 1) {
+            competitiveMode = (partes[1] === '1');
+            var chk = document.getElementById('competitive-mode-check'); if (chk) chk.checked = competitiveMode;
+        }
+        rematch();
+        // rematch() conserva el modo; si se ha cambiado, preparar lo propio de cada modo
+        var td = document.getElementById('team-display');
+        if (gameMode === 'equipos') {
+            teams = { red: [], blue: [] };
+            players.forEach(function (pl, i) {
+                if (pl.team !== 'red' && pl.team !== 'blue') pl.team = (i % 2 === 0) ? 'red' : 'blue';
+                teams[pl.team].push(pl.id);
+            });
+            if (td) td.style.display = 'flex';
+            if (typeof updateTeamDisplay === 'function') updateTeamDisplay();
+        } else if (td) {
+            td.style.display = 'none';
+        }
+        addEvent('<span class="ev-info">🔁 Revancha — MODO: ' + (modoLight ? 'LIGHT' : gameMode.toUpperCase()) + (competitiveMode ? ' · COMPETITIVO' : '') + '</span>');
+        syncState();
+        return true;
+    }
+
+    // Devuelve true si el comando era de los nuevos (y ya está atendido)
+    function comandoMandoExtra(peerId, action, value) {
+        if (!players.some(function (pl) { return pl.id === peerId; })) return false;
+        switch (action) {
+            case 'REMOTE_SET_COMPETITIVE':
+                if (gameStarted) return true;
+                var chk = document.getElementById('competitive-mode-check');
+                if (chk) { chk.checked = (value === '1' || value === true); chk.dispatchEvent(new Event('change', { bubbles: true })); }
+                addEvent('<span class="ev-info">' + nombreDe(peerId) + ': competitivo ' + ((chk && chk.checked) ? 'ACTIVADO' : 'desactivado') + '</span>');
+                syncState();
+                return true;
+            case 'REMOTE_SET_DECADE':
+                if (gameStarted || EPOCAS_VALIDAS.indexOf(value) === -1) return true;
+                var ds = document.getElementById('decade-filter-select');
+                if (ds) ds.value = value;
+                applyDecadeFilter(value);
+                syncState();
+                return true;
+            case 'REMOTE_RESHUFFLE':
+                if (gameStarted) return true;
+                resetPlayedSongs(true);
+                addEvent('<span class="ev-info">' + nombreDe(peerId) + ' ha rebarajado el mazo</span>');
+                syncState();
+                return true;
+            case 'REMOTE_CONTINUE_SAVED':
+                if (!gameStarted && leerPartidaGuardada()) continuarPartida();
+                return true;
+            case 'REMOTE_DISCARD_SAVED':
+                if (gameStarted) return true;
+                borrarPartidaGuardada();
+                var av = document.getElementById('cb-continuar'); if (av) av.remove();
+                syncState();
+                return true;
+            case 'REMOTE_SHARED_FORCE':
+                if (isSharedSong && !sharedForzado && !isPlaying && !songPlayedThisTurn) {
+                    sharedForzado = true;
+                    pintarEsperaTodosJuegan();
+                    addEvent('<span class="ev-info">' + nombreDe(peerId) + ': ¡empezamos sin esperar!</span>');
+                    syncState();
+                }
+                return true;
+            case 'REMOTE_TEAM_RESOLVE':
+                if (gameMode === 'equipos' && gameStarted && !teamVoteResolved && Object.keys(teamVotes).length) resolveTeamVote();
+                return true;
+            case 'REMOTE_TOGGLE_VOICE':
+                ponerVoz(!voiceEnabled);
+                syncState();
+                return true;
+            case 'REMOTE_REMATCH':
+                revanchaDesdeMovil(value);
+                return true;
+        }
+        return false;
+    }
+
+    // ── SONIDO BLOQUEADO POR EL NAVEGADOR ──
+    // Los navegadores no dejan sonar audio hasta que alguien toca la página al menos una vez.
+    // Si la partida se maneja solo desde los móviles, la tele puede no haber recibido nunca
+    // un toque. Si tras dar a PLAY la canción no arranca, se pide UN toque en la tele.
+    var _vigSonido = null;
+    function quitarAvisoSonido() {
+        var ov = document.getElementById('cb-sonido-bloqueado'); if (ov) ov.remove();
+    }
+    function avisoSonido() {
+        if (document.getElementById('cb-sonido-bloqueado')) return;
+        var ov = document.createElement('div');
+        ov.id = 'cb-sonido-bloqueado';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:100001;display:flex;align-items:center;justify-content:center;background:rgba(10,4,30,.82);cursor:pointer';
+        ov.innerHTML = '<div style="text-align:center;padding:28px 40px;border-radius:24px;background:rgba(42,26,94,.97);border:4px solid #FFD54A;box-shadow:0 0 40px #FFD54A88;max-width:80vw">' +
+            '<div style="font-size:3em;line-height:1">🔇</div>' +
+            '<div style="font-family:Bungee,sans-serif;font-size:1.6em;color:#FFD54A;margin:10px 0">TOCA LA PANTALLA</div>' +
+            '<div style="font-family:Montserrat,sans-serif;color:#fff;font-size:1em">El navegador no deja sonar la música hasta que se toca la pantalla una vez.</div></div>';
+        ov.addEventListener('click', function () {
+            quitarAvisoSonido();
+            try { if (player && player.playVideo && isPlaying) { player.playVideo(); if (isMuted) player.mute(); else player.unMute(); } } catch (e) {}
+        });
+        document.body.appendChild(ov);
+        // si al final arranca sola (solo iba lenta cargando), quitar el aviso
+        var _poll = setInterval(function () {
+            if (!document.getElementById('cb-sonido-bloqueado')) { clearInterval(_poll); return; }
+            var st = -9; try { st = player && player.getPlayerState ? player.getPlayerState() : -9; } catch (e) {}
+            if (st === 1 || !isPlaying) { clearInterval(_poll); quitarAvisoSonido(); }
+        }, 1000);
+        for (var cid in connections) avisarMovil(cid, '🔇 La tele no deja sonar la música: que alguien toque la pantalla de la tele una vez.');
+    }
+    function vigilarSonido() {
+        if (_vigSonido) clearTimeout(_vigSonido);
+        _vigSonido = setTimeout(function () {
+            _vigSonido = null;
+            if (!isPlaying || isMuted || turnPhase === 'DUEL' || !player || typeof player.getPlayerState !== 'function') return;
+            var st = -9; try { st = player.getPlayerState(); } catch (e) {}
+            if (st !== 1 && st !== 3) avisoSonido();   // 1 = sonando, 3 = cargando
+        }, 4500);
+    }
+    // en cuanto suena (o alguien toca la pantalla), el aviso sobra
+    document.addEventListener('pointerdown', function () { var h = document.getElementById('cb-pista-sonido'); if (h) h.remove(); }, true);
+
+    (function () {
+        var _hpc = handlePlayerCommand;
+        handlePlayerCommand = function (peerId, action, value) {
+            if (comandoMandoExtra(peerId, action, value)) return;
+            var r = _hpc.apply(this, arguments);
+            if (action === 'PLAY' || action === 'REMOTE_TOGGLE_PLAY' || action === 'KING_SKIP_VIDEO') vigilarSonido();
+            return r;
+        };
+        var _opsc = onPlayerStateChange;
+        onPlayerStateChange = function (event) {
+            if (event && event.data === 1) quitarAvisoSonido();
+            return _opsc.apply(this, arguments);
+        };
+        // al terminar la partida, los móviles reciben el estado final (para el botón de REVANCHA)
+        var _sw = showWinner;
+        showWinner = function () { var r = _sw.apply(this, arguments); try { syncState(); } catch (e) {} return r; };
+    })();
+
+    // Pista en el lobby: si nadie ha tocado todavía esta pantalla, el navegador puede bloquear
+    // la música. Un toque cualquiera (por ejemplo en el botón de pantalla completa) basta.
+    window.addEventListener('load', function () {
+        var ua = navigator.userActivation;
+        if (ua && ua.hasBeenActive) return;
+        var lobby = document.getElementById('lobby');
+        if (!lobby || gameStarted) return;
+        var d = document.createElement('div');
+        d.id = 'cb-pista-sonido';
+        d.style.cssText = 'font-family:Montserrat,sans-serif;font-size:.75em;color:#FFD54A;opacity:.85;margin:4px auto 8px;text-align:center';
+        d.textContent = '🔊 Toca esta pantalla una vez antes de empezar para que el navegador deje sonar la música.';
+        var rs = document.getElementById('lobby-ready-status');
+        if (rs && rs.parentNode) rs.parentNode.insertBefore(d, rs); else lobby.appendChild(d);
+    });
     </script>
-    <script src="cb_iconos.js?v=20261202a"></script>
-    <script src="cb_despierto.js?v=20261202a"></script>
-    <script src="cb_resumen.js?v=20261202a"></script>
-    <script src="cb_graficos.js?v=20261202a"></script>
-    <script src="cb_pantalla.js?v=20261202a"></script>
-    <link rel="stylesheet" href="cb_tema_retro.css?v=20261202a">
+    <script src="cb_iconos.js?v=20261204a"></script>
+    <script src="cb_despierto.js?v=20261204a"></script>
+    <script src="cb_resumen.js?v=20261204a"></script>
+    <script src="cb_graficos.js?v=20261204a"></script>
+    <script src="cb_pantalla.js?v=20261204a"></script>
+    <link rel="stylesheet" href="cb_tema_retro.css?v=20261204a">
 </body>
 </html>
